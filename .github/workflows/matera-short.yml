@@ -1,0 +1,125 @@
+name: Matera - render Short
+on:
+  push:
+    branches: [youtube-video-production]
+    paths: ['.github/workflows/matera-short.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: matera-render
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.ref == 'refs/heads/youtube-video-production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rendering tools
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python3 -m venv /tmp/short-env
+          /tmp/short-env/bin/pip install --disable-pip-version-check Pillow requests
+      - name: Render real photographs with bilingual captions
+        run: |
+          mkdir -p youtube-output
+          cat > /tmp/render_matera.py <<'PY'
+          import os, hashlib, urllib.parse, subprocess, time, json, math, wave, array
+          from pathlib import Path
+          import requests
+          from PIL import Image, ImageOps, ImageDraw, ImageFont
+          os.chdir('/tmp')
+          out = Path(os.environ['GITHUB_WORKSPACE'])/'youtube-output'
+          out.mkdir(exist_ok=True)
+          # Sources verified individually against Wikimedia Commons file descriptions.
+          photos = [
+            ("Matera - Piazza Vittorio Veneto.JPG","Luca Aless","CC BY-SA 4.0","Piazza Vittorio Veneto","Inizia nel cuore della città.","Start in the heart of town."),
+            ("Matera - Veduta del Sasso Barisano.JPG","Luca Aless","CC BY-SA 4.0","Sasso Barisano","Scopri vicoli e case nella roccia.","Explore lanes and rock-cut homes."),
+            ("Cattedrale di Matera 04.jpg","Diego Baglieri","CC BY-SA 4.0","La Cattedrale","Sulla Civita, dal XIII secolo.","On the Civita, since the 13th century."),
+            ("Sasso Caveoso (Matera) 04.jpg","Bernard Gagnon","CC BY 4.0","Sasso Caveoso","Case-grotta e chiese rupestri.","Cave homes and rock churches.")
+          ]
+          W,H=720,1280
+          serif='/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf'
+          regular='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+          bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+          def font(path,size):return ImageFont.truetype(path,size)
+          def centered(draw,txt,y,path,size,color,limit=638):
+              while draw.textlength(txt,font=font(path,size))>limit and size>15:size-=1
+              draw.text((W/2,y),txt,font=font(path,size),fill=color,anchor='mt')
+          def fetch(name):
+              slug=name.replace(' ','_'); h=hashlib.md5(slug.encode()).hexdigest()
+              url=f"https://upload.wikimedia.org/wikipedia/commons/{h[0]}/{h[:2]}/{urllib.parse.quote(slug)}"
+              headers={'User-Agent':'ItaliaDaScoprireTravelVideo/1.0 (public Wikimedia attribution; https://italia-da-scoprire.vercel.app/)'}
+              error=None
+              for attempt in range(3):
+                  try:
+                      r=requests.get(url,headers=headers,timeout=(12,45));r.raise_for_status()
+                      from io import BytesIO
+                      im=ImageOps.exif_transpose(Image.open(BytesIO(r.content))).convert('RGB')
+                      if min(im.size)<500:raise ValueError('Photo resolution too small')
+                      return im
+                  except Exception as exc:
+                      error=exc; time.sleep(2*(attempt+1))
+              raise RuntimeError(f'Photo download failed: {name}: {error}')
+          images=[fetch(p[0]) for p in photos]
+          def card(im,heading,italian,english,credit,number,final=False):
+              canvas=Image.new('RGB',(W,H),(27,34,38))
+              d=ImageDraw.Draw(canvas)
+              d.rectangle((0,0,W,8),fill='#c6aa77')
+              centered(d,'ITALIA DA SCOPRIRE',78,bold,23,'#e5cf9e')
+              centered(d,'MATERA',128,serif,76,'#fff6e9')
+              centered(d,'BASILICATA  •  ITALIA',226,regular,24,'#e5cf9e')
+              fitted=ImageOps.contain(im,(W-56,650),Image.Resampling.LANCZOS)
+              box_y=290+(650-fitted.height)//2
+              canvas.paste(fitted,((W-fitted.width)//2,box_y))
+              d=ImageDraw.Draw(canvas)
+              centered(d,heading,955,serif,42,'#fff6e9')
+              centered(d,italian,1020,bold,27,'#ffffff')
+              centered(d,english,1064,regular,24,'#e5cf9e')
+              centered(d,credit,1160,regular,17,'#dedbd0')
+              centered(d,number,1200,bold,20,'#e5cf9e')
+              return canvas
+          cards=[]
+          for i,(p,im) in enumerate(zip(photos,images),1):
+              cards.append(card(im,p[3],p[4],p[5],f'Foto: {p[1]} / {p[2]}',f'{i:02d} / 04'))
+          cards.append(card(images[3],'Patrimonio UNESCO dal 1993','Guida e itinerario: link nel profilo','Full guide: link on our channel','Foto: Bernard Gagnon / CC BY 4.0','ITALIA DA SCOPRIRE'))
+          # 5 x 8-second cards; use subtle motion and fades.
+          for i,im in enumerate(cards):
+              im.save(f'/tmp/matera-{i}.png')
+              subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-loop','1','-i',f'/tmp/matera-{i}.png','-vf','fade=t=in:st=0:d=0.3,fade=t=out:st=7.65:d=0.35,format=yuv420p','-r','25','-t','8','-an','-c:v','libx264','-preset','fast','-crf','21',f'/tmp/segment-{i}.mp4'],check=True)
+          with open('/tmp/segments.txt','w') as f:
+              for i in range(len(cards)):f.write(f"file '/tmp/segment-{i}.mp4'\n")
+          # Original synthesized ambient music, no recordings or existing compositions.
+          sr=24000; duration=40; audio=array.array('h')
+          chords=[(130.81,164.81,196.00),(110.00,130.81,164.81),(87.31,130.81,174.61),(98.00,146.83,196.00),(130.81,164.81,196.00)]
+          for i in range(sr*duration):
+              t=i/sr; local=t%8; chord=chords[min(int(t//8),4)]
+              attack=min(1,local/0.6); release=min(1,(8-local)/0.8)
+              s=sum(math.sin(2*math.pi*f*t)*0.028+math.sin(2*math.pi*f*2*t)*0.006 for f in chord)
+              audio.append(int(32767*s*attack*release))
+          with wave.open('/tmp/music.wav','wb') as w:
+              w.setnchannels(1);w.setsampwidth(2);w.setframerate(sr);w.writeframes(audio.tobytes())
+          dest=out/'matera-short.mp4'
+          subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','concat','-safe','0','-i','/tmp/segments.txt','-i','/tmp/music.wav','-c:v','copy','-c:a','aac','-b:a','96k','-movflags','+faststart','-shortest',str(dest)],check=True)
+          probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(dest)]))
+          vid=next(s for s in probe['streams'] if s['codec_type']=='video')
+          assert vid['width']==720 and vid['height']==1280
+          assert 39<=float(probe['format']['duration'])<=41
+          assert any(s['codec_type']=='audio' for s in probe['streams'])
+          assert dest.stat().st_size<25_000_000
+          subprocess.run(['ffmpeg','-v','error','-i',str(dest),'-f','null','-'],check=True)
+          credits=[]
+          for name,author,lic,*_ in photos:
+              credits.append(f'{name} — {author} — {lic} — https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(name.replace(" ","_"))}')
+          (out/'matera-credits.txt').write_text('Matera a piedi | Matera on foot\n'+'\n'.join(credits)+'\nLicenze: https://creativecommons.org/licenses/by-sa/4.0/ e https://creativecommons.org/licenses/by/4.0/\nFotografie ridimensionate e impaginate; montaggio con IA e FFmpeg; musica ambientale originale sintetizzata. Adattamenti e video distribuiti CC BY-SA 4.0.\nFonti: https://www.italia.it/en/basilicata/matera/things-to-do/matera-the-sassi\nhttps://unesco.cultura.gov.it/en/projects/the-sassi-and-the-park-of-the-rupestrian-churches-of-matera/\n',encoding='utf-8')
+          (out/'matera-validation.json').write_text(json.dumps({'width':vid['width'],'height':vid['height'],'duration':float(probe['format']['duration']),'bytes':dest.stat().st_size,'sha256':hashlib.sha256(dest.read_bytes()).hexdigest(),'audio':True,'photos':len(photos),'decoded':True},indent=2))
+          PY
+          /tmp/short-env/bin/python /tmp/render_matera.py
+      - name: Store finished MP4 on dedicated branch for authorized YouTube transfer
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add youtube-output/matera-short.mp4 youtube-output/matera-credits.txt youtube-output/matera-validation.json
+          git commit -m "Render verified Matera Short and photo credits" || test -z "$(git status --porcelain)"
+          git push origin HEAD:youtube-video-production
