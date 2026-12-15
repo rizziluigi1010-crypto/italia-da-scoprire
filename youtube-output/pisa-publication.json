@@ -5,5 +5,8 @@
   "url": "https://www.youtube.com/watch?v=16AD2Ao7P4s",
   "upload_status": "uploaded",
   "privacy_status_requested": "public",
-  "date_local": "2026-12-15"
+  "date_local": "2026-12-15",
+  "privacy_status_verified": "public",
+  "published_at_observed_utc": "2026-12-15T08:03:09Z",
+  "public_verified": true
 }
