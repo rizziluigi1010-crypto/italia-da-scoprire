@@ -1,0 +1,37 @@
+{
+  "date_local": "2026-12-16",
+  "timezone": "Europe/Chisinau",
+  "channel_id": "UCY0wl3jF8PcqOrwCv_ntdJQ",
+  "channel_title_verified": "ITALY TER",
+  "today": {
+    "title": "Assisi a piedi, tra Roma e Medioevo | Assisi on foot #Shorts",
+    "id": "Ej2mWkocUzY",
+    "url": "https://www.youtube.com/watch?v=Ej2mWkocUzY",
+    "upload_receipt": "uploaded",
+    "requested_privacy": "public",
+    "public_listing_confirmed": false,
+    "do_not_reupload": true
+  },
+  "tomorrow": {
+    "date": "2026-12-17",
+    "target_local_time": "10:00",
+    "title": "Cividale del Friuli a piedi, tra Natisone e Longobardi | Cividale #Shorts",
+    "mp4": "youtube-output/cividale-short.mp4",
+    "validated": true,
+    "upload": "rejected: daily limit 1 upload, resets midnight Pacific; no video ID",
+    "scheduled": false
+  },
+  "reserve": {
+    "title": "Ravenna a piedi",
+    "workflow": ".github/workflows/ravenna-short.yml",
+    "commit": "e57071a5b95a55987ae15b00599baed006497520",
+    "status": "workflow committed; run not yet confirmed"
+  },
+  "limitations": [
+    "Studio mobile and profile link not verified",
+    "Read data may be cached; no upgrade authorized",
+    "Do not repeat Assisi upload; check IDs before uploads"
+  ],
+  "costs_authorized": 0,
+  "vercel_changes": false
+}
