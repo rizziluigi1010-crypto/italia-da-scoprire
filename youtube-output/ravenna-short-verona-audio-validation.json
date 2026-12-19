@@ -1,0 +1,17 @@
+{
+  "status": "master_verified_technically",
+  "duration": 40,
+  "width": 720,
+  "height": 1280,
+  "bytes": 2060786,
+  "sha256": "db65bfe6f28571897beb6247beeb06ed42a0b5210a051aa5cef836e237f128ab",
+  "video_stream_unchanged": true,
+  "audio_from_approved_verona": true,
+  "audio_correlation": 0.9999789443080744,
+  "full_decode": true,
+  "visual_frames_inspected": true,
+  "peak_dBFS": -5.3,
+  "mean_dBFS": -17.8,
+  "subjective_listening_not_supported": true,
+  "license": "CC BY-SA 4.0"
+}
