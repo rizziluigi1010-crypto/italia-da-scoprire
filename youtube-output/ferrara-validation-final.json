@@ -1,0 +1,13 @@
+{
+  "file": "ferrara-short-verified-roma.mp4",
+  "sha256": "629045cceaf0d554727a44572f6c66583af6cb71f23600210ace202c685aebc4",
+  "bytes": 1938709,
+  "duration": 40,
+  "width": 720,
+  "height": 1280,
+  "source_audio": "Italia-da-Scoprire-Roma-01.mp4",
+  "audio_correlation": 0.999928865701735,
+  "full_decode": true,
+  "castello_replacement": "A Ferrara il Castello Estense.jpg",
+  "status": "local_master_verified"
+}
