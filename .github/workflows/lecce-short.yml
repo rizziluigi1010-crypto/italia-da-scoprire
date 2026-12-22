@@ -1,0 +1,119 @@
+name: Lecce - render visual master (no rejected music)
+on:
+  push:
+    branches: [youtube-video-production]
+    paths: ['.github/workflows/lecce-short.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lecce-render
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.ref == 'refs/heads/youtube-video-production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rendering tools
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python3 -m venv /tmp/short-env
+          /tmp/short-env/bin/pip install --disable-pip-version-check Pillow requests
+      - name: Render real photographs with bilingual captions
+        run: |
+          mkdir -p youtube-output
+          cat > /tmp/render_lecce.py <<'PY'
+          import os, hashlib, urllib.parse, subprocess, time, json, math, wave, array
+          from pathlib import Path
+          import requests
+          from PIL import Image, ImageOps, ImageDraw, ImageFont
+          os.chdir('/tmp')
+          out = Path(os.environ['GITHUB_WORKSPACE'])/'youtube-output'
+          out.mkdir(exist_ok=True)
+          # Sources verified individually against Wikimedia Commons file descriptions.
+          photos = [
+            ("Porta Napoli (Lecce).jpg","Patrice78500","CC BY-SA 4.0","Porta Napoli","Entra nel centro storico.","Enter the historic centre."),
+            ("Piazza duomo Lecce.jpg","Iacopetta","CC BY-SA 4.0","Piazza Duomo","Scopri il cuore del barocco.","Discover the heart of the Baroque."),
+            ("Lecce, Anfiteatro Romano (1).jpg","Palickap","CC BY-SA 4.0","Anfiteatro romano","Ritrova la storia di Lupiae.","Discover the history of Lupiae."),
+            ("Lecce - Basilica di Santa Croce.jpg","Graziano Cannoletta","CC BY-SA 4.0","Basilica di Santa Croce","La pietra leccese si fa ricamo.","Local limestone becomes stone lace.")
+          ]
+          W,H=720,1280
+          serif='/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf'
+          regular='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+          bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+          def font(path,size):return ImageFont.truetype(path,size)
+          def centered(draw,txt,y,path,size,color,limit=638):
+              while draw.textlength(txt,font=font(path,size))>limit and size>15:size-=1
+              draw.text((W/2,y),txt,font=font(path,size),fill=color,anchor='mt')
+          def fetch(name):
+              slug=name.replace(' ','_'); h=hashlib.md5(slug.encode()).hexdigest()
+              url=f"https://upload.wikimedia.org/wikipedia/commons/{h[0]}/{h[:2]}/{urllib.parse.quote(slug)}"
+              headers={'User-Agent':'ItaliaDaScoprireTravelVideo/1.0 (public Wikimedia attribution; https://italia-da-scoprire.vercel.app/)'}
+              error=None
+              for attempt in range(2):
+                  try:
+                      r=requests.get(url,headers=headers,timeout=(12,45));r.raise_for_status()
+                      from io import BytesIO
+                      im=ImageOps.exif_transpose(Image.open(BytesIO(r.content))).convert('RGB')
+                      if min(im.size)<500:raise ValueError('Photo resolution too small')
+                      return im
+                  except Exception as exc:
+                      error=exc; time.sleep(2*(attempt+1))
+              raise RuntimeError(f'Photo download failed: {name}: {error}')
+          images=[fetch(p[0]) for p in photos]
+          def card(im,heading,italian,english,credit,number,final=False):
+              canvas=Image.new('RGB',(W,H),(27,34,38))
+              d=ImageDraw.Draw(canvas)
+              d.rectangle((0,0,W,8),fill='#c6aa77')
+              centered(d,'ITALY TER',78,bold,23,'#e5cf9e')
+              centered(d,'LECCE',128,serif,76,'#fff6e9')
+              centered(d,'PUGLIA  •  ITALIA',226,regular,24,'#e5cf9e')
+              fitted=ImageOps.contain(im,(W-56,650),Image.Resampling.LANCZOS)
+              box_y=290+(650-fitted.height)//2
+              canvas.paste(fitted,((W-fitted.width)//2,box_y))
+              d=ImageDraw.Draw(canvas)
+              centered(d,heading,955,serif,42,'#fff6e9')
+              centered(d,italian,1020,bold,27,'#ffffff')
+              centered(d,english,1064,regular,24,'#e5cf9e')
+              centered(d,credit,1160,regular,17,'#dedbd0')
+              centered(d,number,1200,bold,20,'#e5cf9e')
+              return canvas
+          cards=[]
+          for i,(p,im) in enumerate(zip(photos,images),1):
+              cards.append(card(im,p[3],p[4],p[5],f'Foto: {p[1]} / {p[2]}',f'{i:02d} / 04'))
+          cards.append(card(images[3],'Il barocco del Salento','Guida e itinerario: link nel profilo','Full guide: link on our channel','Foto: Graziano Cannoletta / CC BY-SA 4.0','Travel. Explore. Retrace.'))
+          # 5 x 8-second cards; use subtle motion and fades.
+          for i,im in enumerate(cards):
+              im.save(f'/tmp/lecce-{i}.png')
+              subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-loop','1','-i',f'/tmp/lecce-{i}.png','-vf','fade=t=in:st=0:d=0.3,fade=t=out:st=7.65:d=0.35,format=yuv420p','-r','25','-t','8','-an','-c:v','libx264','-preset','fast','-crf','21',f'/tmp/segment-{i}.mp4'],check=True)
+          with open('/tmp/segments.txt','w') as f:
+              for i in range(len(cards)):f.write(f"file '/tmp/segment-{i}.mp4'\n")
+          # Visual intermediate only: approved Verona soundtrack must be added from the private master before upload.
+          dest=out/'lecce-visual-only.mp4'
+          subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','concat','-safe','0','-i','/tmp/segments.txt','-c:v','copy','-an','-movflags','+faststart',str(dest)],check=True)
+          probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(dest)]))
+          vid=next(s for s in probe['streams'] if s['codec_type']=='video')
+          assert vid['width']==720 and vid['height']==1280
+          assert 39<=float(probe['format']['duration'])<=41
+          assert not any(s['codec_type']=='audio' for s in probe['streams'])
+          assert dest.stat().st_size<25_000_000
+          subprocess.run(['ffmpeg','-v','error','-i',str(dest),'-f','null','-'],check=True)
+          credits=[]
+          for name,author,lic,*_ in photos:
+              credits.append(f'{name} — {author} — {lic} — https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(name.replace(" ","_"))}')
+          (out/'lecce-credits.txt').write_text('Lecce a piedi | Lecce on foot\n'+'\n'.join(credits)+'\nLicenze: https://creativecommons.org/licenses/by-sa/4.0/\nFotografie ridimensionate e impaginate; montaggio con IA e FFmpeg; master visivo senza audio, verifica autorizzazioni culturali italiane specifiche prima di pubblicare; aggiungere esclusivamente la traccia approvata Verona prima della pubblicazione. Adattamenti e video distribuiti CC BY-SA 4.0.\nFonti: https://www.italia.it/it/puglia/lecce/guida-storia-curiosita\nhttps://interregaismart.regione.puglia.it/en/-/lecce-citt%C3%A0-della-fede-e-della-tradizione-1\n',encoding='utf-8')
+          (out/'lecce-validation.json').write_text(json.dumps({'width':vid['width'],'height':vid['height'],'duration':float(probe['format']['duration']),'bytes':dest.stat().st_size,'sha256':hashlib.sha256(dest.read_bytes()).hexdigest(),'audio':False,'status':'visual_only_not_publishable','photos':len(photos),'decoded':True},indent=2))
+          PY
+          /tmp/short-env/bin/python /tmp/render_lecce.py
+      - name: Archive visual intermediate privately in Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: lecce-visual-only
+          path: |
+            youtube-output/lecce-visual-only.mp4
+            youtube-output/lecce-credits.txt
+            youtube-output/lecce-validation.json
+          if-no-files-found: error
+          retention-days: 3
