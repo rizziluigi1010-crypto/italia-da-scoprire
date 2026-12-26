@@ -1,0 +1,135 @@
+name: Orvieto - render visual master (no rejected music)
+on:
+  push:
+    branches: [youtube-video-production]
+    paths: ['.github/workflows/orvieto-short.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: orvieto-render
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.ref == 'refs/heads/youtube-video-production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rendering tools
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python3 -m venv /tmp/short-env
+          /tmp/short-env/bin/pip install --disable-pip-version-check Pillow requests
+      - name: Render real photographs with bilingual captions
+        run: |
+          mkdir -p youtube-output
+          cat > /tmp/render_orvieto.py <<'PY'
+          import os, hashlib, urllib.parse, subprocess, time, json, math, wave, array
+          from pathlib import Path
+          import requests
+          from PIL import Image, ImageOps, ImageDraw, ImageFont
+          os.chdir('/tmp')
+          out = Path(os.environ['GITHUB_WORKSPACE'])/'youtube-output'
+          out.mkdir(exist_ok=True)
+          # Sources verified individually against Wikimedia Commons file descriptions.
+          photos = [
+            ("Orvieto - Pozzo di San Patrizio.JPG","Bultro","CC BY-SA 3.0","Pozzo di San Patrizio","Due scale a spirale, 54 metri.","Twin spiral staircases, 54 m deep."),
+            ("Orvieto Fortezza Albornoz ingresso 08-09-08 Marcok Wikipedia.jpg","Marcok","CC BY 2.5","Fortezza Albornoz","Passeggia verso le mura.","Walk towards the city walls."),
+            ("Orvieto - Torre del Moro.JPG","Luca Aless","CC BY-SA 4.0","Torre del Moro","Prosegui lungo Corso Cavour.","Continue along Corso Cavour."),
+            ("Orvieto duomo.JPG","Abxbay","CC0 1.0","Duomo di Orvieto","Ammira i mosaici dorati.","Admire the golden mosaics.")
+          ]
+          expected = {
+              photos[0][0]: ((1024,768),198565,"32ada55a8d63c65dcac946bd4f6bac5a6162876e"),
+              photos[1][0]: ((3264,2448),3662487,"8867e24f53d831109233ca154157246b255144c7"),
+              photos[2][0]: ((2112,2816),None,None),
+              photos[3][0]: ((2128,2681),1346739,"14284f9a36aaf5d04a7d2d792eeff757e2242999"),
+          }
+          downloaded = []
+          W,H=720,1280
+          serif='/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf'
+          regular='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+          bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+          def font(path,size):return ImageFont.truetype(path,size)
+          def centered(draw,txt,y,path,size,color,limit=638):
+              while draw.textlength(txt,font=font(path,size))>limit and size>15:size-=1
+              draw.text((W/2,y),txt,font=font(path,size),fill=color,anchor='mt')
+          def fetch(name):
+              slug=name.replace(' ','_'); h=hashlib.md5(slug.encode()).hexdigest()
+              url=f"https://upload.wikimedia.org/wikipedia/commons/{h[0]}/{h[:2]}/{urllib.parse.quote(slug)}"
+              headers={'User-Agent':'ItaliaDaScoprireTravelVideo/1.0 (public Wikimedia attribution; https://italia-da-scoprire.vercel.app/)'}
+              error=None
+              for attempt in range(2):
+                  try:
+                      r=requests.get(url,headers=headers,timeout=(12,45));r.raise_for_status()
+                      from io import BytesIO
+                      dim, size, checksum = expected[name]
+                      if size is not None and len(r.content)!=size: raise ValueError('Unexpected file size')
+                      if checksum and hashlib.sha1(r.content).hexdigest()!=checksum: raise ValueError('SHA1 mismatch')
+                      with Image.open(BytesIO(r.content)) as original:
+                          assert original.size==dim, 'Wrong image dimensions'
+                          original.verify()
+                      with Image.open(BytesIO(r.content)) as original:
+                          original.load()
+                          im=ImageOps.exif_transpose(original).convert('RGB')
+                      downloaded.append({'filename':name,'size':len(r.content),'sha1':hashlib.sha1(r.content).hexdigest(),'dimensions':dim,'url':url})
+                      if min(im.size)<500:raise ValueError('Photo resolution too small')
+                      return im
+                  except Exception as exc:
+                      error=exc; time.sleep(2*(attempt+1))
+              raise RuntimeError(f'Photo download failed: {name}: {error}')
+          images=[fetch(p[0]) for p in photos]
+          def card(im,heading,italian,english,credit,number,final=False):
+              canvas=Image.new('RGB',(W,H),(27,34,38))
+              d=ImageDraw.Draw(canvas)
+              d.rectangle((0,0,W,8),fill='#c6aa77')
+              centered(d,'ITALY TER',78,bold,23,'#e5cf9e')
+              centered(d,'ORVIETO',128,serif,76,'#fff6e9')
+              centered(d,'UMBRIA  •  ITALIA',226,regular,24,'#e5cf9e')
+              fitted=ImageOps.contain(im,(W-56,650),Image.Resampling.LANCZOS)
+              box_y=290+(650-fitted.height)//2
+              canvas.paste(fitted,((W-fitted.width)//2,box_y))
+              d=ImageDraw.Draw(canvas)
+              centered(d,heading,955,serif,42,'#fff6e9')
+              centered(d,italian,1020,bold,27,'#ffffff')
+              centered(d,english,1064,regular,24,'#e5cf9e')
+              centered(d,credit,1160,regular,17,'#dedbd0')
+              centered(d,number,1200,bold,20,'#e5cf9e')
+              return canvas
+          cards=[]
+          for i,(p,im) in enumerate(zip(photos,images),1):
+              cards.append(card(im,p[3],p[4],p[5],f'Foto: {p[1]} / {p[2]}',f'{i:02d} / 04'))
+          cards.append(card(images[3],'Orvieto a piedi','Guida e itinerario: link nel profilo','Full guide: link on our channel','Foto: Abxbay / CC0 1.0','Travel. Explore. Retrace.'))
+          # 5 x 8-second cards; use subtle motion and fades.
+          for i,im in enumerate(cards):
+              im.save(f'/tmp/orvieto-{i}.png')
+              subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-loop','1','-i',f'/tmp/orvieto-{i}.png','-vf','fade=t=in:st=0:d=0.3,fade=t=out:st=7.65:d=0.35,format=yuv420p','-r','25','-t','8','-an','-c:v','libx264','-preset','fast','-crf','21',f'/tmp/segment-{i}.mp4'],check=True)
+          with open('/tmp/segments.txt','w') as f:
+              for i in range(len(cards)):f.write(f"file '/tmp/segment-{i}.mp4'\n")
+          # Visual intermediate only: approved Roma soundtrack must be added from the private master before upload.
+          dest=out/'orvieto-visual-only.mp4'
+          subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','concat','-safe','0','-i','/tmp/segments.txt','-c:v','copy','-an','-movflags','+faststart',str(dest)],check=True)
+          probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(dest)]))
+          vid=next(s for s in probe['streams'] if s['codec_type']=='video')
+          assert vid['width']==720 and vid['height']==1280
+          assert 39<=float(probe['format']['duration'])<=41
+          assert not any(s['codec_type']=='audio' for s in probe['streams'])
+          assert dest.stat().st_size<25_000_000
+          subprocess.run(['ffmpeg','-v','error','-i',str(dest),'-f','null','-'],check=True)
+          credits=[]
+          for name,author,lic,*_ in photos:
+              credits.append(f'{name} — {author} — {lic} — https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(name.replace(" ","_"))}')
+          (out/'orvieto-credits.txt').write_text('Orvieto a piedi | Orvieto on foot\n'+'\n'.join(credits)+'\nLicenze: https://creativecommons.org/licenses/by-sa/4.0/ ; https://creativecommons.org/licenses/by-sa/3.0/ ; https://creativecommons.org/licenses/by/2.5/ ; https://creativecommons.org/publicdomain/zero/1.0/\nFotografie ridimensionate e impaginate; montaggio con IA e FFmpeg; master visivo senza audio, verifica autorizzazioni culturali italiane specifiche prima di pubblicare; aggiungere esclusivamente la traccia approvata Roma prima della pubblicazione. Adattamenti e video distribuiti CC BY-SA 4.0.\nFonti: https://www.italia.it/en/umbria/orvieto\n',encoding='utf-8')
+          (out/'orvieto-validation.json').write_text(json.dumps({'width':vid['width'],'height':vid['height'],'duration':float(probe['format']['duration']),'bytes':dest.stat().st_size,'sha256':hashlib.sha256(dest.read_bytes()).hexdigest(),'audio':False,'status':'visual_only_not_publishable','photos':len(photos),'decoded':True,'photo_validation':downloaded},indent=2))
+          PY
+          /tmp/short-env/bin/python /tmp/render_orvieto.py
+      - name: Archive visual intermediate privately in Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: orvieto-visual-only
+          path: |
+            youtube-output/orvieto-visual-only.mp4
+            youtube-output/orvieto-credits.txt
+            youtube-output/orvieto-validation.json
+          if-no-files-found: error
+          retention-days: 3
